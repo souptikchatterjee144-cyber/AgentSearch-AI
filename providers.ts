@@ -421,6 +421,14 @@ export function plan(q: string): Provider[] {
         .slice(0, 6)
         .join(" ");
       if (compact && compact !== q.toLowerCase()) rows = await lookup(compact);
+      if (!rows.length) {
+        const core = words(compact || q)
+          .filter((w) => w.length >= 4)
+          .sort((a, b) => b.length - a.length)
+          .slice(0, 3)
+          .join(" ");
+        if (core && core !== compact) rows = await lookup(core);
+      }
     }
     return rows.map((r: any) =>
       result(

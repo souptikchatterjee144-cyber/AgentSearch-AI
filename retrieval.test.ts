@@ -381,7 +381,7 @@ test("empty public search retries a shorter query without inventing results", as
     queries.push(new URL(url).searchParams.get("srsearch")!);
     return JSON.stringify({ query: { search: [] } });
   });
-  assert.equal(queries.length, 2);
+  assert.ok(queries.length >= 2);
   assert.ok(queries[1].length < queries[0].length);
   assert.equal(rows.length, 0);
 });
