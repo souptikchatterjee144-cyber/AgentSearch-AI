@@ -2,7 +2,11 @@ import { load } from "cheerio";
 import { createHash } from "node:crypto";
 export const hash = (x: string) =>
   createHash("sha256").update(x).digest("hex").slice(0, 24);
-export const clean = (x: string) => x.replace(/\s+/g, " ").trim();
+export const clean = (x: string) =>
+  x
+    .replace(/<[^>]{1,300}>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 export const words = (x: string) =>
   [...new Set(x.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [])].filter(
     (w) =>

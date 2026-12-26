@@ -410,6 +410,12 @@ test("non-web-platform release query does not route to MDN", () => {
     true,
   );
 });
+test("clean strips raw HTML tag remnants", async () => {
+  const { clean } = await import("./extract.ts");
+  const text = clean("Clean <img src='z' srcset='y'> holding text.");
+  assert.doesNotMatch(text, /srcset|<img/i);
+  assert.equal(text, "Clean holding text.");
+});
 test("You.com provider is omitted without key and fails cleanly on HTTP error", async () => {
   const prev = process.env.you_com_api;
   delete process.env.you_com_api;
