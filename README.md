@@ -20,7 +20,7 @@ node --env-file=.env server.ts
 
 In PowerShell, create the file once with `if (-not (Test-Path .env)) { Copy-Item .env.example .env }`. The plain `npm start` command uses the parent environment and does not load .env. Optional SEC_CONTACT should contain a real organization and contact email. The engine appends it to its SEC User-Agent. No participant details are added automatically. Keep runner identity and resume variables out of the engine configuration.
 
-Open http://127.0.0.1:8787 and search for **solar eclipse**. Choose a source and a section. The evidence pane shows the source URL, untrusted text and estimated reduction against the listed slices. Change PORT in the shell if necessary. No keys required. The server binds to loopback only.
+Open http://127.0.0.1:8787 (or the live Render deployment at https://agentsearch-ai.onrender.com) and search for **solar eclipse**. Choose a source and a section. The evidence pane shows the source URL, untrusted text and estimated reduction against the listed slices. Change PORT in the shell if necessary. No keys required. The server binds to loopback only locally.
 
 ## Official validation
 
