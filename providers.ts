@@ -387,6 +387,28 @@ export function plan(q: string): Provider[] {
           ),
         );
     });
+  if (process.env.TAVILY_API_KEY)
+    add(
+      "Tavily",
+      async () => {
+        const res = await fetch("https://api.tavily.com/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_key: process.env.TAVILY_API_KEY,
+            query: q,
+            search_depth: "basic",
+            max_results: 6,
+          }),
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!res.ok) throw Error("HTTP " + res.status);
+        const j = await res.json();
+        return (j.results || []).map((r: any) =>
+          result(r.url, r.title || r.url, r.content || "", undefined, true),
+        );
+      },
+    );
   if (process.env.BRAVE_SEARCH_KEY)
     add("Brave", async (get) => {
       const extra = {
