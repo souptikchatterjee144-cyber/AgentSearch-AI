@@ -400,6 +400,16 @@ test("large tables keep column meaning and isolate late evidence", () => {
   assert.match(row.content, /District 67 \| 567/);
   assert.doesNotMatch(row.content, /District 1 \|/);
 });
+test("non-web-platform release query does not route to MDN", () => {
+  assert.equal(
+    plan("Python 3.12 release date").some((p) => p.name === "MDN"),
+    false,
+  );
+  assert.equal(
+    plan("JavaScript fetch API").some((p) => p.name === "MDN"),
+    true,
+  );
+});
 test("You.com provider is omitted without key and fails cleanly on HTTP error", async () => {
   const prev = process.env.you_com_api;
   delete process.env.you_com_api;

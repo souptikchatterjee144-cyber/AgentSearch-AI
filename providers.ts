@@ -369,7 +369,12 @@ export function plan(q: string): Provider[] {
   }
   if (kind === "academic" && /\bacl\b|computational linguistics/i.test(q))
     add("ACL Anthology", (get) => anthology(q, get));
-  if (kind === "technical")
+  if (
+    kind === "technical" &&
+    /\b(javascript|js|html|css|dom|web\s+api|http|fetch|cors|mdn|browser|svg|canvas|webgl|wasm|ecmascript)\b/i.test(
+      q,
+    )
+  )
     add("MDN", async (get) => {
       const j = JSON.parse(
         await get("https://developer.mozilla.org/api/v1/search?q=" + encode(q)),
