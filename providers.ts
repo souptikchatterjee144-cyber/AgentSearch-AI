@@ -415,7 +415,6 @@ export function plan(q: string): Provider[] {
           ),
         );
       },
-      true,
     );
   if (process.env.TAVILY_API_KEY)
     add(
