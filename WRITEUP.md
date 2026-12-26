@@ -1,13 +1,22 @@
-# AgentSearch AI
+# AgentSearch AI · Project Write-Up
 
-Built by **Code Castle** — Souptik Chatterjee (team leader) and Rahul Biswas (team member).
+**Team Code Castle** · Souptik Chatterjee (team leader) and Rahul Biswas (team member)  
+**Hack the Flame 2.0**
 
-Search results alone leave an agent with the cost of reading whole pages. Our engine gives it a ranked source list, a compact map of each page and an address for each piece of evidence. The agent can keep the URL and slice ID alongside its answer.
+## Problem
+Search agents often download entire web pages, PDFs, or 10-K filings into the model context, wasting tokens, hitting context limits, and exposing the model to prompt injections or stale/unverified claims.
 
-Discovery weighs query and role matches against date metadata and visible source signals. Inspection separates tables from prose, flags suspicious instructions and sorts sections by relevance. Opening a slice returns source text with warnings. A short-lived cache lets the agent reuse the inspected document.
+## Solution
+AgentSearch AI is a local TypeScript HTTP engine (`POST /find`, `POST /inspect`, `POST /open`) that separates discovery, structure inspection, and selective slice retrieval:
 
-We used Produck’s Flame benchmark guide and standalone runner to implement and check the three endpoints. During a live demo, we found that a language selector outranked article content. We narrowed extraction to the article body and added a regression test. The local runner passed with both an indexed document and a live search.
+1. **FIND (`/find`)**: Routes queries across specialized and fallback providers (SEC EDGAR with `FilingSummary.xml` `R*.htm` balance-sheet fragments, Harvard CAP, ACL Anthology, MDN, Wikipedia, and optional Tavily/Brave), deduplicates results, and ranks up to 10 sources by term coverage, role vocabulary, freshness, and trust heuristics. Compound multi-hop queries are split into sub-clauses within the `/find` deadline.
+2. **INSPECT (`/inspect`)**: Downloads and parses static HTML into heading-grouped sections and header-preserving table chunks, returning a bounded outline (up to 16 slices with token estimates and safety/access warnings).
+3. **OPEN (`/open`)**: Returns only the requested `slice_id` with its source URL citation and date, keeping downstream model context small.
 
-Code Castle solved 1 of 8 tasks on the first practice run and 2 of 14 on the second. Both safety challenges passed on the second run. The larger task set also revealed gaps in financial filings, legal opinions and multi-source evidence.
+## Security & Reliability
+- Public IPv4 HTTP(S) only, pinned DNS, max 3 revalidated redirects, 5 MB document cap, 64/256 KiB response limits, and a FIFO bounded request queue (`Capacity`, 8 active / 40 waiting).
+- Scripts are stripped; external text is treated as untrusted data; `.env` secrets are never logged or committed.
 
-We subsequently added specialized discovery, ranked outline budgets and explicit handling of conflicting evidence. The latest changes have passed local checks. They have no official practice score yet.
+## Verification & Honest Results
+- **Local tests**: 52/52 passing (`npm test`), `npx tsc --noEmit` exits 0, and `MODE=check` passes.
+- **Practice benchmark**: Latest practice score **4/40** (earlier runs: 1/8, 2/14, 2/40, 3/40). Remaining gaps include live legal case-holding extraction, dynamic JS-rendered pages, and complex multi-hop synthesis.
