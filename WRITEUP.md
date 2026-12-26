@@ -20,7 +20,7 @@ AgentSearch AI is a local TypeScript HTTP engine (`POST /find`, `POST /inspect`,
 ## Verification & Honest Results
 - **Local tests**: 56/56 passing (`npm test`), `npx tsc --noEmit` exits 0, and `MODE=check` passes.
 - **Official benchmark**: The official final run solved **1 of 51** (earlier practice runs: 1/8, 2/14, 2/40, 3/40, 4/40).
-- **Produck**: Produck was installed after the build and final run. It was used post-run to draw the Hack the Flame 2.0 theme (`/draw-theme`), run `find-workflow` for a search engine readiness check, and save the verification workflow (`save-workflow`).
+- **Produck**: Produck was installed after the build and final run. `draw-theme` and workflow search were used, no matching workflow was found, and no workflow was saved.
 
 ## Known Limitations & Next Steps
 - **Source discovery**: Public queries without specialized matches can still select off-target pages, and multi-hop compound queries need stronger entity bridging inside `/find`.
