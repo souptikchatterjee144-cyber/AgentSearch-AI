@@ -416,6 +416,23 @@ test("clean strips raw HTML tag remnants", async () => {
   assert.doesNotMatch(text, /srcset|<img/i);
   assert.equal(text, "Clean holding text.");
 });
+test("exact table row label outranks partial match in order()", () => {
+  const s1 = {
+    slice_id: "a",
+    kind: "table" as const,
+    title: "Total current assets",
+    content: "Total current assets | 29,505 | 28,120",
+    tokens: 10,
+  };
+  const s2 = {
+    slice_id: "b",
+    kind: "table" as const,
+    title: "Total assets",
+    content: "Total assets | 59,268 | 55,556",
+    tokens: 10,
+  };
+  assert.equal(order([s1, s2], "Costco FY2021 total assets")[0].s.slice_id, "b");
+});
 test("You.com provider is omitted without key and fails cleanly on HTTP error", async () => {
   const prev = process.env.you_com_api;
   delete process.env.you_com_api;

@@ -63,8 +63,19 @@ export function order(slices: Slice[], query: string) {
         s.title === "Indexed proceedings entries" &&
         /\b(?:papers|accepted|conference|proceedings|count)\b/i.test(query);
       const version = query.match(/\bv(?:ersion\s*)?\d+(?:\.\d+)+\b/i)?.[0];
+      const qLower = query.toLowerCase();
+      const exactRow =
+        s.kind === "table" &&
+        text.split("\n").some((line) => {
+          const cell = line.split(" | ")[0].trim().toLowerCase();
+          return cell.length >= 4 && qLower.includes(cell);
+        });
+      const releaseDate =
+        /\brelease\s+date\b/i.test(query) && /\brelease\s+date\b/i.test(text);
       const score =
         (proceedings ? 2 : 0) +
+        (exactRow ? 1.5 : 0) +
+        (releaseDate ? 1.0 : 0) +
         (numeric ? 0.25 : 0) +
         (version && text.includes(version) ? 0.65 : 0) +
         match(query, s.title) +
