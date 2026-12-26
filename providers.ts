@@ -32,7 +32,8 @@ function result(
   };
 }
 export function domain(q: string) {
-  if (citation.test(q)) return "legal";
+  if (citation.test(q) || /\b[A-Z][A-Za-z0-9.'-]+\s+v\.\s+[A-Z]/.test(q))
+    return "legal";
   if (
     /\b(10[- ‐‑–]?[kq]|edgar|annual report|financial statements?|balance sheet|fiscal year|filings?|fy\s*(?:19|20)\d\d)\b/i.test(
       q,
@@ -395,6 +396,13 @@ export function plan(q: string): Provider[] {
       return j.query.search;
     }
     let rows = await lookup(q);
+    const caseName = q.match(
+      /\b([A-Z][A-Za-z0-9.'-]+(?:\s+[A-Z][A-Za-z0-9.'-]+){0,3}\s+v\.\s+[A-Z][A-Za-z0-9.'-]+(?:\s+[A-Z][A-Za-z0-9.'-]+){0,4})/,
+    )?.[1];
+    if (caseName) {
+      const caseRows = await lookup(caseName);
+      if (caseRows.length) rows = caseRows;
+    }
     if (!rows.length && words(q).length > 4) {
       const compact = words(q)
         .filter(
@@ -416,6 +424,17 @@ export function plan(q: string): Provider[] {
               "who",
               "were",
               "does",
+              "initial",
+              "first",
+              "stable",
+              "newest",
+              "two",
+              "series",
+              "feature",
+              "minor",
+              "release",
+              "releases",
+              "dates",
             ].includes(w),
         )
         .slice(0, 6)
