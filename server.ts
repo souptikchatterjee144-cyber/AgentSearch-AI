@@ -186,6 +186,19 @@ async function run(path: string, b: Input, signal: AbortSignal, trace: Trace) {
     throw e;
   }
 }
+const isProd = Boolean(process.env.RENDER || process.env.HOST === "0.0.0.0");
+const rateMap = new Map<string, { count: number; reset: number }>();
+function checkRate(ip: string) {
+  const now = Date.now();
+  const entry = rateMap.get(ip);
+  if (!entry || entry.reset <= now) {
+    if (rateMap.size >= 500) rateMap.delete(rateMap.keys().next().value!);
+    rateMap.set(ip, { count: 1, reset: now + 60000 });
+    return;
+  }
+  if (++entry.count > 30)
+    fail("blocked", "Rate limit exceeded. Wait a minute and retry.");
+}
 let port = Number(process.env.PORT || 8787);
 const server = http
   .createServer(
@@ -205,12 +218,16 @@ const server = http
       const controller = new AbortController();
       let timer: NodeJS.Timeout | undefined;
       try {
+        const host = req.headers.host || "";
+        const allowedHost = isProd
+          ? /^[a-z0-9.-]+\.onrender\.com(?::\d+)?$/i.test(host) ||
+            ["127.0.0.1:" + port, "localhost:" + port].includes(host)
+          : ["127.0.0.1:" + port, "localhost:" + port].includes(host);
         if (
-          !["127.0.0.1:" + port, "localhost:" + port].includes(
-            req.headers.host || "",
-          ) ||
+          !allowedHost ||
           (req.headers.origin &&
-            req.headers.origin !== "http://" + req.headers.host)
+            req.headers.origin !== "http://" + host &&
+            (!isProd || req.headers.origin !== "https://" + host))
         )
           fail("blocked", "Request denied or busy");
         if (req.method === "GET" && req.url === "/") {
@@ -241,6 +258,14 @@ const server = http
         )
           fail("unsupported", "Use JSON POST");
         trace = diagnostic(req.url!);
+        if (isProd) {
+          const ip = String(
+            req.headers["x-forwarded-for"] || req.socket.remoteAddress || "anon",
+          )
+            .split(",")[0]
+            .trim();
+          checkRate(ip);
+        }
         const chunks: Buffer[] = [];
         if (Number(req.headers["content-length"]) > 65536)
           fail("unsupported", "Request too large");
@@ -301,8 +326,8 @@ const server = http
       }
     },
   )
-  .listen(port, "127.0.0.1", () => {
+  .listen(port, isProd ? "0.0.0.0" : "127.0.0.1", () => {
     const address = server.address();
     if (address && typeof address !== "string") port = address.port;
-    console.log("http://127.0.0.1:" + port);
+    console.log("http://" + (isProd ? "0.0.0.0" : "127.0.0.1") + ":" + port);
   });
