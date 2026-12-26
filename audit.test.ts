@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import http from "node:http";
 import { once } from "node:events";
 import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { resolve, join } from "node:path";
@@ -48,6 +49,47 @@ test("HTTP contract, sizes, unknown slices and invalid requests", async () => {
       return JSON.parse(json);
     }
     const request = { query: "Orchard budget", role: null, freshness: null };
+    // Send headers ahead of bodies to reproduce overlapping runner calls.
+    await Promise.all(
+      Array.from(
+        { length: 16 },
+        (_, i) =>
+          new Promise<void>((ok, fail) => {
+            const req = http.request(
+              base + "/find",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+              },
+              (response) => {
+                let body = "";
+                response.on("data", (data) => (body += data));
+                response.on("end", () => {
+                  try {
+                    assert.equal(JSON.parse(body).results?.length, 1);
+                    ok();
+                  } catch (err) {
+                    fail(err);
+                  }
+                });
+              },
+            );
+            req.on("error", fail);
+            req.flushHeaders();
+            setTimeout(
+              () =>
+                req.end(
+                  JSON.stringify({
+                    contract: "agent-search/1",
+                    ...request,
+                    role: "test " + i,
+                  }),
+                ),
+              150,
+            );
+          }),
+      ),
+    );
     const { results } = await post("/find", request);
     assert.equal(results.length, 1);
     const hit = results[0];

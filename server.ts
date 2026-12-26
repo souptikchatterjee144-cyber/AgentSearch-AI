@@ -10,6 +10,9 @@ import { address, validate, fail, type Input } from "./contract.ts";
 import { documentPage, outlineBudget } from "./archive.ts";
 import { failure } from "./providers.ts";
 import { research } from "./research.ts";
+import { Capacity } from "./capacity.ts";
+const capacity = new Capacity();
+const finding = new Map<string, ReturnType<typeof find>>();
 const pending = new Map<string, Promise<ReturnType<typeof parse>>>();
 const searches = new Map<
   string,
@@ -62,10 +65,9 @@ async function pageFor(
     trace("inspected", url, "cache hit", { slices: entry.page.slices.length });
   return entry.page;
 }
-async function run(path: string, b: Input, signal: AbortSignal) {
+async function run(path: string, b: Input, signal: AbortSignal, trace: Trace) {
   if (path === "/research" && b) b = { role: null, freshness: null, ...b };
   validate(path === "/research" ? "/find" : path, b);
-  const trace = diagnostic(path);
   const url =
     path === "/find"
       ? b.source?.search_url || "https://en.wikipedia.org"
@@ -90,12 +92,14 @@ async function run(path: string, b: Input, signal: AbortSignal) {
           trace("returned", r.url, "query cache");
         return hit.value;
       }
-      const found = await find(
-        b,
-        signal,
-        (u, s) => pageFor(u, b, s, trace),
-        trace,
-      );
+      const shared = finding.get(key);
+      if (shared) {
+        trace("reused", url, "in-flight discovery");
+        return await shared;
+      }
+      const task = find(b, signal, (u, s) => pageFor(u, b, s, trace), trace);
+      finding.set(key, task);
+      const found = await task.finally(() => finding.delete(key));
       for (const result of found.results)
         trace("returned", result.url, "source");
       if (!found.results.length) trace("rejected", url, "no candidates");
@@ -148,7 +152,6 @@ async function run(path: string, b: Input, signal: AbortSignal) {
   }
 }
 let port = Number(process.env.PORT || 8787);
-let active = 0;
 const server = http
   .createServer(
     {
@@ -161,7 +164,9 @@ const server = http
       res.setHeader("Referrer-Policy", "no-referrer");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Type", "application/json");
-      active++;
+      let acquired = false;
+      const start = Date.now();
+      let trace: Trace = () => {};
       const controller = new AbortController();
       let timer: NodeJS.Timeout | undefined;
       try {
@@ -170,8 +175,7 @@ const server = http
             req.headers.host || "",
           ) ||
           (req.headers.origin &&
-            req.headers.origin !== "http://" + req.headers.host) ||
-          active > 8
+            req.headers.origin !== "http://" + req.headers.host)
         )
           fail("blocked", "Request denied or busy");
         if (req.method === "GET" && req.url === "/") {
@@ -201,6 +205,7 @@ const server = http
           )
         )
           fail("unsupported", "Use JSON POST");
+        trace = diagnostic(req.url!);
         const chunks: Buffer[] = [];
         if (Number(req.headers["content-length"]) > 65536)
           fail("unsupported", "Request too large");
@@ -215,20 +220,39 @@ const server = http
         } catch {
           fail("unsupported", "Malformed JSON");
         }
+        const queued = Date.now();
+        timer = setTimeout(
+          () => controller.abort(),
+          Math.max(1, 17000 - (queued - start)),
+        );
+        await capacity.acquire(controller.signal);
+        acquired = true;
+        trace("admitted", "", "capacity", { queueMs: Date.now() - queued });
         const result = await Promise.race([
-          run(req.url!, b, controller.signal),
+          run(req.url!, b, controller.signal, trace),
           new Promise((_, reject) => {
-            timer = setTimeout(() => {
-              controller.abort();
-              reject(null);
-            }, 17000);
+            controller.signal.addEventListener(
+              "abort",
+              () => reject(controller.signal.reason),
+              { once: true },
+            );
           }),
         ]);
         const json = JSON.stringify(result);
         if (Buffer.byteLength(json) > (req.url === "/open" ? 262144 : 65536))
           fail("unsupported", "Response too large");
+        trace("response", "", "success", {
+          ms: Date.now() - start,
+          bytes: Buffer.byteLength(json),
+        });
         res.end(json);
       } catch (e: any) {
+        trace(
+          "response",
+          "",
+          controller.signal.aborted ? "timeout" : failure(e),
+          { ms: Date.now() - start },
+        );
         res.end(
           JSON.stringify({
             error: e?.publicError
@@ -238,7 +262,7 @@ const server = http
         );
       } finally {
         clearTimeout(timer);
-        active--;
+        if (acquired) capacity.release();
       }
     },
   )

@@ -305,7 +305,23 @@ export function parse(html: string) {
             .map((c) => clean($(c).text()))
             .join(" | "),
         );
-      if (rows.length) emit("table", name, name + "\n" + rows.join("\n"));
+      if (rows.length > 10 && $(el).find("tr").first().children("th").length) {
+        // Keep column labels with the rows even when a later chunk ranks first.
+        const header = rows[0];
+        const batch = Math.max(8, Math.ceil((rows.length - 1) / 16));
+        for (let i = 1; i < rows.length; i += batch) {
+          const group = rows.slice(i, i + batch);
+          const label = (line: string) => line.split(" | ")[0].slice(0, 42);
+          const title =
+            name.slice(0, 60) +
+            " · " +
+            label(group[0]) +
+            " – " +
+            label(group[group.length - 1]);
+          emit("table", title, [name, header, ...group].join("\n"));
+        }
+      } else if (rows.length)
+        emit("table", name, name + "\n" + rows.join("\n"));
       return;
     }
     if (tag === "img" && $(el).attr("alt"))

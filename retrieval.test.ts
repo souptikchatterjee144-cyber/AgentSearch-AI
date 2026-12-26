@@ -309,3 +309,94 @@ test("absence of an entity cannot start a dependent search", async () => {
   assert.equal(calls, 1);
   assert.equal(r.steps.at(-1)?.status, "unsupported");
 });
+import { Capacity } from "./capacity.ts";
+import { domain } from "./providers.ts";
+test("capacity queues FIFO, drops aborted waiters and releases every slot", async () => {
+  const pool = new Capacity(1, 2);
+  const controller = new AbortController();
+  await pool.acquire(sig);
+  const order: string[] = [];
+  const waiting = pool.acquire(controller.signal);
+  const next = pool.acquire(sig).then(() => order.push("second"));
+  await assert.rejects(pool.acquire(sig), { code: "internal" });
+  controller.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  const third = pool.acquire(sig).then(() => order.push("third"));
+  pool.release();
+  await next;
+  assert.deepEqual(order, ["second"]);
+  pool.release();
+  await third;
+  pool.release();
+  assert.equal(pool.active, 0);
+  assert.equal(pool.waiting.size, 0);
+  assert.deepEqual(order, ["second", "third"]);
+});
+test("bare case reporter citation triggers legal discovery, including spaced reporter", async () => {
+  const q = "245 U. S. 32";
+  assert.equal(domain(q), "legal");
+  const p = plan(q).find((x) => x.name === "Harvard CAP")!;
+  await p.lookup(async (url) => {
+    assert.equal(url, "https://static.case.law/us/245/CasesMetadata.json");
+    return "[]";
+  });
+});
+test("financial lookup resolves unique abbreviated issuer, prefers filing year to comparison year", async () => {
+  const directory = [
+    { title: "Moonrise Manufacturing Inc", ticker: "MRS", cik_str: 23 },
+  ];
+  const q = "Compare 2020 with Moonrise FY2021 10‑K";
+  assert.equal(domain(q), "financial");
+  const get = async (url: string) =>
+    JSON.stringify(
+      url.endsWith("tickers.json")
+        ? directory
+        : {
+            filings: {
+              recent: {
+                form: ["10-K", "10-K"],
+                reportDate: ["2020-12-31", "2021-12-31"],
+                filingDate: ["2021-02-01", "2022-02-01"],
+                primaryDocument: ["old.htm", "new.htm"],
+                accessionNumber: ["01", "02"],
+              },
+            },
+          },
+    );
+  const r = await filings(q, get);
+  assert.ok(r[0].url.endsWith("new.htm"));
+  directory.push({
+    title: "Moonrise Consulting Inc",
+    ticker: "MRC",
+    cik_str: 24,
+  });
+  assert.equal((await filings(q, get)).length, 0);
+});
+test("empty public search retries a shorter query without inventing results", async () => {
+  const p = plan(
+    "How many people were counted in Windfall Valley in 2020?",
+  ).find((x) => x.name === "Wikipedia")!;
+  const queries: string[] = [];
+  const rows = await p.lookup(async (url) => {
+    queries.push(new URL(url).searchParams.get("srsearch")!);
+    return JSON.stringify({ query: { search: [] } });
+  });
+  assert.equal(queries.length, 2);
+  assert.ok(queries[1].length < queries[0].length);
+  assert.equal(rows.length, 0);
+});
+test("large tables keep column meaning and isolate late evidence", () => {
+  const page = parse(
+    "<table><tr><th>Region</th><th>Population</th></tr>" +
+      Array.from(
+        { length: 70 },
+        (_, i) =>
+          "<tr><td>District " + i + "</td><td>" + (500 + i) + "</td></tr>",
+      ).join("") +
+      "</table>",
+  );
+  const row = order(page.slices, "Population District 67")[0].s;
+  assert.match(row.content, /Region \| Population/);
+  assert.match(row.content, /District 67 \| 567/);
+  assert.doesNotMatch(row.content, /District 1 \|/);
+});

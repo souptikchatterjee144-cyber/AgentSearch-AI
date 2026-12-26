@@ -32,8 +32,9 @@ function result(
   };
 }
 export function domain(q: string) {
+  if (citation.test(q)) return "legal";
   if (
-    /\b(10[- ]?[kq]|edgar|annual report|financial statements?|balance sheet|fiscal year|filings?)\b/i.test(
+    /\b(10[- ‐‑–]?[kq]|edgar|annual report|financial statements?|balance sheet|fiscal year|filings?|fy\s*(?:19|20)\d\d)\b/i.test(
       q,
     )
   )
@@ -60,6 +61,24 @@ export function domain(q: string) {
 }
 const encode = encodeURIComponent;
 const ticker = "https://www.sec.gov/files/company_tickers.json";
+// Share the same public directory across parallel issuer queries. Never
+// cache credentials or arbitrary search URLs here.
+let directory: { expires: number; data: Promise<string> } | undefined;
+function publicDirectory() {
+  if (directory && directory.expires > Date.now()) return directory.data;
+  const data = read(ticker, {} as Input, AbortSignal.timeout(5000)).catch(
+    (e) => {
+      if (directory?.data === data) {
+        if (["HTTP 403", "HTTP 429"].includes(failure(e)))
+          directory.expires = Date.now() + 30000;
+        else directory = undefined;
+      }
+      throw e;
+    },
+  );
+  directory = { data, expires: Date.now() + 300000 };
+  return data;
+}
 export async function filings(q: string, get: Get) {
   const companies = Object.values(JSON.parse(await get(ticker))) as {
     title: string;
@@ -67,6 +86,7 @@ export async function filings(q: string, get: Get) {
     cik_str: number;
   }[];
   const tokens = new Set(words(q));
+  const symbols = new Set(q.match(/\b[A-Z][A-Z.-]{1,8}\b/g) || []);
   const scored = companies
     .map((c) => {
       const name = words(c.title).filter(
@@ -91,14 +111,18 @@ export async function filings(q: string, get: Get) {
       const exact =
         c.ticker.length >= 2 &&
         !["FY", "SEC", "USD", "US", "AI", "IT", "AT"].includes(c.ticker) &&
-        q.split(/[^A-Za-z0-9.-]/).includes(c.ticker);
+        symbols.has(c.ticker);
+      const full = name.length && name.every((t) => tokens.has(t));
+      const distinctive = name[0]?.length >= 5 && tokens.has(name[0]);
       return {
         c,
-        score: exact
-          ? 100
-          : name.length && name.every((t) => tokens.has(t))
-            ? name.join("").length
-            : 0,
+        score: full
+          ? 200 + name.join("").length
+          : exact
+            ? 100
+            : distinctive
+              ? 1
+              : 0,
       };
     })
     .filter((x) => x.score > 0)
@@ -115,8 +139,13 @@ export async function filings(q: string, get: Get) {
   const data = JSON.parse(
     await get(base + "CIK" + String(c.cik_str).padStart(10, "0") + ".json"),
   );
-  const year = q.match(/(?:FY\s*)?((?:19|20)\d{2})\b/i)?.[1];
-  const form = /10[- ]?q\b/i.test(q) ? "10-Q" : "10-K";
+  const year =
+    q.match(
+      /\b(?:fy|fiscal year|form 10[- ‐‑–]?[kq] (?:for|of))\s*((?:19|20)\d{2})\b/i,
+    )?.[1] ??
+    q.match(/((?:19|20)\d{2})\b(?=\s+(?:form\s+)?10[- ‐‑–]?[kq])/i)?.[1] ??
+    q.match(/((?:19|20)\d{2})\b/)?.[1];
+  const form = /10[- ‐‑–]?q\b/i.test(q) ? "10-Q" : "10-K";
   function docs(r: any) {
     const hits: Hit[] = [];
     for (let i = 0; i < r.form.length; i++) {
@@ -155,7 +184,7 @@ export async function filings(q: string, get: Get) {
     ? docs(JSON.parse(await get(base + old.name)))
     : [];
 }
-const citation = /\b(\d{1,4})\s+(F\.\s?[234](?:d|th)|U\.S\.)\s+(\d{1,5})\b/i;
+const citation = /\b(\d{1,4})\s+(F\.\s?[234](?:d|th)|U\.\s?S\.)\s+(\d{1,5})\b/i;
 export async function cases(q: string, get: Get) {
   const cite = q.match(citation);
   if (!cite) return [];
@@ -355,14 +384,45 @@ export function plan(q: string): Provider[] {
         );
     });
   add("Wikipedia", async (get) => {
-    const j = JSON.parse(
-      await get(
-        "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srsearch=" +
-          encode(q),
-      ),
-    );
-    if (j.error) throw Error("provider error");
-    return j.query.search.map((r: any) =>
+    async function lookup(terms: string) {
+      const j = JSON.parse(
+        await get(
+          "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srsearch=" +
+            encode(terms),
+        ),
+      );
+      if (j.error) throw Error("provider error");
+      return j.query.search;
+    }
+    let rows = await lookup(q);
+    if (!rows.length && words(q).length > 4) {
+      const compact = words(q)
+        .filter(
+          (w) =>
+            ![
+              "which",
+              "was",
+              "from",
+              "per",
+              "how",
+              "many",
+              "did",
+              "total",
+              "according",
+              "as",
+              "at",
+              "when",
+              "where",
+              "who",
+              "were",
+              "does",
+            ].includes(w),
+        )
+        .slice(0, 6)
+        .join(" ");
+      if (compact && compact !== q.toLowerCase()) rows = await lookup(compact);
+    }
+    return rows.map((r: any) =>
       result(
         "https://en.wikipedia.org/wiki/" + encode(r.title.replaceAll(" ", "_")),
         r.title,
@@ -393,7 +453,9 @@ export async function discover(
   providers = plan(q),
 ) {
   const seen = new Map<string, Hit>();
-  const end = AbortSignal.any([signal, AbortSignal.timeout(9200)]);
+  const stop = new AbortController();
+  const end = AbortSignal.any([signal, stop.signal, AbortSignal.timeout(9200)]);
+  let grace: NodeJS.Timeout | undefined;
   let requests = 0;
   let completed = 0;
   const get: Get = async (url) => {
@@ -401,6 +463,7 @@ export async function discover(
       end.throwIfAborted();
       if (++requests > 9) throw Error("request budget");
       try {
+        if (!custom && url === ticker) return await publicDirectory();
         return custom
           ? await custom(url)
           : await read(
@@ -412,6 +475,7 @@ export async function discover(
               true,
             );
       } catch (e) {
+        if (end.aborted) throw end.reason;
         const reason = failure(e);
         trace("failed", url, reason, { attempt: attempt + 1 });
         if (
@@ -440,8 +504,21 @@ export async function discover(
           trace("found", r.url, job.name);
         }
       }
+      // A complete general result set should not stall behind a slow
+      // secondary index. Keep the full deadline for primary-source work.
+      if (
+        !custom &&
+        !grace &&
+        domain(q) === "general" &&
+        rows.length >= 5 &&
+        rows.some((r) => match(q, r.title) >= 0.75)
+      ) {
+        grace = setTimeout(() => stop.abort(), 650);
+      }
     } catch (e) {
-      trace("unavailable", "", job.name, { reasonCode: failure(e) });
+      trace(stop.signal.aborted ? "cancelled" : "unavailable", "", job.name, {
+        reasonCode: stop.signal.aborted ? "sufficient results" : failure(e),
+      });
     }
   }
   const specialized =
@@ -462,6 +539,7 @@ export async function discover(
       );
   }
   await initial;
+  clearTimeout(grace);
   if (!completed && providers.length)
     fail("internal", "No discovery provider was available. Retry later.");
   return [...seen.values()];
