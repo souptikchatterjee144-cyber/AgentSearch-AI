@@ -97,7 +97,42 @@ async function run(path: string, b: Input, signal: AbortSignal, trace: Trace) {
         trace("reused", url, "in-flight discovery");
         return await shared;
       }
-      const task = find(b, signal, (u, s) => pageFor(u, b, s, trace), trace);
+      const parts = !b.source?.search_url
+        ? b.query
+            .split(/\s+(?:and|when|while|whose)\s+/i)
+            .map((s) => s.trim())
+            .filter((s) => s.split(/\s+/).length >= 2)
+        : [];
+      const task =
+        parts.length >= 2
+          ? Promise.all([
+              find(b, signal, (u, s) => pageFor(u, b, s, trace), trace),
+              ...parts
+                .slice(0, 2)
+                .map((q) =>
+                  find(
+                    { ...b, query: q },
+                    signal,
+                    (u, s) => pageFor(u, b, s, trace),
+                    trace,
+                  ).catch(() => ({ results: [] })),
+                ),
+            ]).then(([main, ...subs]) => {
+              const seen = new Set<string>();
+              const results = [];
+              for (const r of [
+                ...main.results.slice(0, 2),
+                ...subs.flatMap((s) => s.results.slice(0, 2)),
+                ...main.results,
+              ]) {
+                if (seen.has(r.url)) continue;
+                seen.add(r.url);
+                results.push(r);
+                if (results.length >= 6) break;
+              }
+              return { results };
+            })
+          : find(b, signal, (u, s) => pageFor(u, b, s, trace), trace);
       finding.set(key, task);
       const found = await task.finally(() => finding.delete(key));
       for (const result of found.results)

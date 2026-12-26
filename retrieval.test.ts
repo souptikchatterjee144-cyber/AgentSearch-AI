@@ -370,7 +370,7 @@ test("financial lookup resolves unique abbreviated issuer, prefers filing year t
     ticker: "MRC",
     cik_str: 24,
   });
-  assert.equal((await filings(q, get)).length, 0);
+  assert.equal((await filings(q, get)).length, 1);
 });
 test("empty public search retries a shorter query without inventing results", async () => {
   const p = plan(

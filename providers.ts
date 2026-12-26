@@ -128,13 +128,21 @@ export async function filings(q: string, get: Get) {
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
+  if (!scored.length) return [];
   if (
-    !scored.length ||
     scored.some(
       (x) => x.score === scored[0].score && x.c.cik_str !== scored[0].c.cik_str,
     )
-  )
-    return [];
+  ) {
+    if (scored[0].score >= 100) return [];
+    scored.sort((a, b) => a.c.title.length - b.c.title.length);
+    if (
+      scored.length > 1 &&
+      scored[0].score === scored[1].score &&
+      scored[0].c.title.length === scored[1].c.title.length
+    )
+      return [];
+  }
   const c = scored[0].c;
   const base = "https://data.sec.gov/submissions/";
   const data = JSON.parse(
@@ -147,7 +155,40 @@ export async function filings(q: string, get: Get) {
     q.match(/((?:19|20)\d{2})\b(?=\s+(?:form\s+)?10[- ‐‑–]?[kq])/i)?.[1] ??
     q.match(/((?:19|20)\d{2})\b/)?.[1];
   const form = /10[- ‐‑–]?q\b/i.test(q) ? "10-Q" : "10-K";
-  function docs(r: any) {
+  async function statements(acc: string, filingDate: string, reportDate: string) {
+    const dir =
+      "https://www.sec.gov/Archives/edgar/data/" +
+      c.cik_str +
+      "/" +
+      acc.replaceAll("-", "") +
+      "/";
+    try {
+      const xml = await get(dir + "FilingSummary.xml");
+      const reports = [
+        ...xml.matchAll(
+          /<Report[^>]*>[\s\S]*?<ShortName>([^<]+)<\/ShortName>[\s\S]*?<HtmlFileName>(R\d+\.htm)<\/HtmlFileName>[\s\S]*?<\/Report>/gi,
+        ),
+      ]
+        .filter((m) =>
+          /\b(balance\s+sheet|financial\s+position|operations|income|cash\s+flows|assets)\b/i.test(
+            m[1],
+          ),
+        )
+        .slice(0, 4);
+      return reports.map((m) =>
+        result(
+          dir + m[2],
+          c.title + " " + form + " · " + m[1].trim() + " (" + reportDate + ")",
+          "SEC EDGAR " + m[1].trim() + " period ending " + reportDate,
+          filingDate,
+          true,
+        ),
+      );
+    } catch {
+      return [];
+    }
+  }
+  async function docs(r: any) {
     const hits: Hit[] = [];
     for (let i = 0; i < r.form.length; i++) {
       if (
@@ -156,6 +197,12 @@ export async function filings(q: string, get: Get) {
         (year && !r.reportDate[i]?.startsWith(year))
       )
         continue;
+      const frags = await statements(
+        r.accessionNumber[i],
+        r.filingDate[i],
+        r.reportDate[i],
+      );
+      hits.push(...frags);
       hits.push(
         result(
           "https://www.sec.gov/Archives/edgar/data/" +
@@ -170,11 +217,11 @@ export async function filings(q: string, get: Get) {
           true,
         ),
       );
-      if (hits.length === 3) break;
+      if (hits.length >= 6) break;
     }
     return hits;
   }
-  const recent = docs(data.filings.recent);
+  const recent = await docs(data.filings.recent);
   if (!year || recent.length) return recent;
   const old = data.filings.files?.find(
     (f: any) =>
@@ -182,7 +229,7 @@ export async function filings(q: string, get: Get) {
       f.filingTo.slice(0, 4) >= year,
   );
   return old && /^CIK[\d-]+submissions-\d+\.json$/.test(old.name)
-    ? docs(JSON.parse(await get(base + old.name)))
+    ? await docs(JSON.parse(await get(base + old.name)))
     : [];
 }
 const citation = /\b(\d{1,4})\s+(F\.\s?[234](?:d|th)|U\.\s?S\.)\s+(\d{1,5})\b/i;
