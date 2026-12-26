@@ -270,7 +270,11 @@
       } catch (e) {
         if (id === version) {
           get("status").textContent = "Error: " + e.message;
-          if (target) target.textContent = "Error: " + e.message;
+          if (target)
+            target.textContent =
+              "Error: " +
+              e.message +
+              (path === "/inspect" ? " — Try selecting another source." : "");
         }
       }
     }
