@@ -19,4 +19,10 @@ AgentSearch AI is a local TypeScript HTTP engine (`POST /find`, `POST /inspect`,
 
 ## Verification & Honest Results
 - **Local tests**: 52/52 passing (`npm test`), `npx tsc --noEmit` exits 0, and `MODE=check` passes.
-- **Practice benchmark**: Latest practice score **4/40** (earlier runs: 1/8, 2/14, 2/40, 3/40). Remaining gaps include live legal case-holding extraction, dynamic JS-rendered pages, and complex multi-hop synthesis.
+- **Official benchmark**: The official final run solved **1 of 51** (earlier practice runs: 1/8, 2/14, 2/40, 3/40, 4/40).
+
+## Known Limitations & Next Steps
+- **Source discovery**: Public queries without specialized matches can still select off-target pages, and multi-hop compound queries need stronger entity bridging inside `/find`.
+- **Slice selection**: Ranking the exact holding, quote, or comparative financial row within large documents remains brittle when multiple sections share query terms.
+- **Table extraction**: Complex multi-year tables and non-standard HTML table layouts can still lose context or exceed compact slice budgets.
+- **Next steps**: Improve passage-level reranking for legal holdings and comparative tables, add semantic/embedding-based slice scoring, and support controlled browser rendering for JS-gated pages.
