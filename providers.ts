@@ -169,11 +169,20 @@ export async function filings(q: string, get: Get) {
           /<Report[^>]*>[\s\S]*?<ShortName>([^<]+)<\/ShortName>[\s\S]*?<HtmlFileName>(R\d+\.htm)<\/HtmlFileName>[\s\S]*?<\/Report>/gi,
         ),
       ]
-        .filter((m) =>
-          /\b(balance\s+sheet|financial\s+position|operations|income|cash\s+flows|assets)\b/i.test(
-            m[1],
-          ),
+        .filter(
+          (m) =>
+            /\b(balance\s+sheets?|financial\s+position|operations|income|cash\s+flows)\b/i.test(
+              m[1],
+            ) &&
+            !/\b(parenthetical|details?|tables?|schedules?|notes?)\b/i.test(
+              m[1],
+            ),
         )
+        .sort((a, b) => {
+          const rank = (s: string) =>
+            /\b(balance\s+sheets?|financial\s+position)\b/i.test(s) ? 0 : 1;
+          return rank(a[1]) - rank(b[1]);
+        })
         .slice(0, 4);
       return reports.map((m) =>
         result(
