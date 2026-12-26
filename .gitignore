@@ -1,0 +1,12 @@
+node_modules/
+.env*
+!.env.example
+guide.html
+event.html
+run-benchmark.sh
+*.log
+*.local
+recordings/
+*.local.png
+
+AgentSearch-AI.zip

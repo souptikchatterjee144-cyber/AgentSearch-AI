@@ -1,0 +1,217 @@
+import http from "node:http";
+import { readFileSync } from "node:fs";
+import { find, snapshot, guide } from "./search.ts";
+import { read } from "./net.ts";
+import { hash, parse } from "./extract.ts";
+import { order } from "./evidence.ts";
+import { diagnostic, type Trace } from "./trace.ts";
+import { address, validate, fail, type Input } from "./contract.ts";
+import { documentPage, outlineBudget } from "./archive.ts";
+import { failure } from "./providers.ts";
+import { research } from "./research.ts";
+const pending = new Map<string, Promise<ReturnType<typeof parse>>>();
+const searches = new Map<
+  string,
+  { expires: number; value: Awaited<ReturnType<typeof find>> }
+>();
+const cache = new Map<
+  string,
+  { expires: number; page: ReturnType<typeof parse> }
+>();
+async function pageFor(
+  raw: string,
+  b: Input,
+  signal: AbortSignal,
+  trace: Trace,
+) {
+  const url = address(raw).href,
+    key = hash(JSON.stringify([url, b.account]));
+  let entry = cache.get(key);
+  if (!entry || entry.expires < Date.now()) {
+    const existing = pending.get(key);
+    if (existing) {
+      trace("reused", url, "in-flight page");
+      return existing;
+    }
+    const promise = (async () => {
+      const page = documentPage(
+        url,
+        url === guide && snapshot ? snapshot : await read(url, b, signal),
+      );
+      if (url === guide && snapshot)
+        page.warnings.push({
+          code: "other",
+          detail: "Local indexed snapshot. Freshness unknown.",
+        });
+      if (cache.size >= 24) cache.delete(cache.keys().next().value!);
+      cache.set(key, { expires: Date.now() + 120000, page });
+      trace("inspected", url, "parsed", {
+        slices: page.slices.length,
+        warnings: page.warnings.map((w) => w.code).join(","),
+      });
+      return page;
+    })();
+    pending.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      pending.delete(key);
+    }
+  } else
+    trace("inspected", url, "cache hit", { slices: entry.page.slices.length });
+  return entry.page;
+}
+async function run(path: string, b: Input, signal: AbortSignal) {
+  validate(path === "/research" ? "/find" : path, b);
+  const trace = diagnostic(path);
+  const url =
+    path === "/find"
+      ? b.source?.search_url || "https://en.wikipedia.org"
+      : b.url;
+  try {
+    if (path === "/research") {
+      const budget = AbortSignal.any([signal, AbortSignal.timeout(14500)]);
+      return await research(
+        b.query,
+        async (query) =>
+          (await find({ ...b, query }, budget, undefined, trace)).results,
+        (u) => pageFor(u, b, budget, trace),
+        trace,
+        budget,
+      );
+    }
+    if (path === "/find") {
+      const key = hash(JSON.stringify(b));
+      const hit = searches.get(key);
+      if (hit && hit.expires > Date.now()) {
+        for (const r of hit.value.results)
+          trace("returned", r.url, "query cache");
+        return hit.value;
+      }
+      const found = await find(
+        b,
+        signal,
+        (u, s) => pageFor(u, b, s, trace),
+        trace,
+      );
+      for (const result of found.results)
+        trace("returned", result.url, "source");
+      if (!found.results.length) trace("rejected", url, "no candidates");
+      else {
+        if (searches.size >= 64) searches.delete(searches.keys().next().value!);
+        searches.set(key, { expires: Date.now() + 60000, value: found });
+      }
+      return found;
+    }
+    const entry = { page: await pageFor(url, b, signal, trace) };
+    const { slices, date } = entry.page;
+    const warnings = [...entry.page.warnings];
+    if (path === "/inspect") {
+      const sorted = order(slices, b.query);
+      const outline = outlineBudget(sorted);
+      if (outline.length < sorted.length)
+        warnings.push({
+          code: "partial",
+          detail:
+            "Ranked outline limited for context budget. Refine the inspection query for additional sections.",
+        });
+      if (sorted.some((x) => x.phase === "future" || x.phase === "past"))
+        warnings.push({
+          code: "outdated",
+          detail:
+            "Some date clauses fall outside the requested date. Check amendments and exceptions.",
+        });
+      while (Buffer.byteLength(JSON.stringify({ outline, warnings })) > 65000)
+        outline.pop();
+      trace("outline", url, "query ranking", {
+        count: outline.length,
+        first: outline[0]?.slice_id || "",
+        phase: sorted[0]?.phase || "unknown",
+      });
+      return { outline, warnings };
+    }
+    const s = slices.find((x) => x.slice_id === b.slice_id);
+    if (!s) fail("not_found", "Unknown or changed slice. Inspect again.");
+    trace("opened", url, s.kind, { slice: s.slice_id, tokens: s.tokens });
+    return {
+      slice_id: s.slice_id,
+      kind: s.kind,
+      content: s.content,
+      date,
+      warnings,
+    };
+  } catch (e: any) {
+    trace("rejected", url, failure(e));
+    throw e;
+  }
+}
+const port = Number(process.env.PORT || 8787);
+let active = 0;
+http
+  .createServer(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", "application/json");
+    active++;
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      if (
+        !["127.0.0.1:" + port, "localhost:" + port].includes(
+          req.headers.host || "",
+        ) ||
+        (req.headers.origin &&
+          req.headers.origin !== "http://" + req.headers.host) ||
+        active > 8
+      )
+        fail("blocked", "Request denied or busy");
+      if (req.method === "GET" && req.url === "/") {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.end(readFileSync("index.html"));
+        return;
+      }
+      if (
+        req.method !== "POST" ||
+        !["/find", "/inspect", "/open", "/research"].includes(req.url!) ||
+        !/^application\/json\b/i.test(req.headers["content-type"] || "")
+      )
+        fail("unsupported", "Use JSON POST");
+      const chunks: Buffer[] = [];
+      let n = 0;
+      for await (const c of req) {
+        if ((n += c.length) > 65536) fail("unsupported", "Request too large");
+        chunks.push(c);
+      }
+      let b;
+      try {
+        b = JSON.parse(Buffer.concat(chunks).toString());
+      } catch {
+        fail("unsupported", "Malformed JSON");
+      }
+      const result = await Promise.race([
+        run(req.url!, b, controller.signal),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(null);
+          }, 17000);
+        }),
+      ]);
+      const json = JSON.stringify(result);
+      if (Buffer.byteLength(json) > (req.url === "/open" ? 262144 : 65536))
+        fail("unsupported", "Response too large");
+      res.end(json);
+    } catch (e: any) {
+      res.end(
+        JSON.stringify({
+          error: e?.publicError
+            ? { code: e.code, message: e.message }
+            : { code: "internal", message: "Retrieval failed or timed out" },
+        }),
+      );
+    } finally {
+      clearTimeout(timer);
+      active--;
+    }
+  })
+  .listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port));

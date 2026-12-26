@@ -1,0 +1,465 @@
+import { load } from "cheerio";
+import { address, type Input } from "./contract.ts";
+import { read } from "./net.ts";
+import { clean, dateOf, words, match } from "./extract.ts";
+import { silent, type Trace } from "./trace.ts";
+
+export type Hit = {
+  url: string;
+  title: string;
+  text: string;
+  date: string | null;
+  preview?: string;
+  partial?: boolean;
+  provider?: string;
+  primary?: boolean;
+};
+type Get = (url: string) => Promise<string>;
+export type Provider = { name: string; lookup: (get: Get) => Promise<Hit[]> };
+function result(
+  url: string,
+  title: string,
+  text = "",
+  date?: string,
+  primary = false,
+): Hit {
+  return {
+    url: address(url).href,
+    title: clean(title).slice(0, 200),
+    text: clean(text).slice(0, 1200),
+    date: dateOf(date),
+    primary,
+  };
+}
+export function domain(q: string) {
+  if (
+    /\b(10[- ]?[kq]|edgar|annual report|financial statements?|balance sheet|fiscal year|filings?)\b/i.test(
+      q,
+    )
+  )
+    return "financial";
+  if (
+    /\b(vs?\.|plaintiff|defendant|court|opinion|judgment|appellate|F\.\s?\d+d)\s/i.test(
+      q + " ",
+    )
+  )
+    return "legal";
+  if (
+    /\b(acl|anthology|conference|proceedings|papers?|journal|doi|research)\b/i.test(
+      q,
+    )
+  )
+    return "academic";
+  if (
+    /\b(api|docs|documentation|runtime|cloud|developer|javascript|css|http|sdk|workers|python|typescript|github|library)\b/i.test(
+      q,
+    )
+  )
+    return "technical";
+  return "general";
+}
+const encode = encodeURIComponent;
+const ticker = "https://www.sec.gov/files/company_tickers.json";
+export async function filings(q: string, get: Get) {
+  const companies = Object.values(JSON.parse(await get(ticker))) as {
+    title: string;
+    ticker: string;
+    cik_str: number;
+  }[];
+  const tokens = new Set(words(q));
+  const scored = companies
+    .map((c) => {
+      const name = words(c.title).filter(
+        (t) =>
+          ![
+            "inc",
+            "corp",
+            "co",
+            "ltd",
+            "plc",
+            "company",
+            "com",
+            "de",
+            "nv",
+            "corporation",
+            "holdings",
+            "group",
+            "llc",
+            "sa",
+          ].includes(t),
+      );
+      const exact =
+        c.ticker.length >= 2 &&
+        !["FY", "SEC", "USD", "US", "AI", "IT", "AT"].includes(c.ticker) &&
+        q.split(/[^A-Za-z0-9.-]/).includes(c.ticker);
+      return {
+        c,
+        score: exact
+          ? 100
+          : name.length && name.every((t) => tokens.has(t))
+            ? name.join("").length
+            : 0,
+      };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score);
+  if (
+    !scored.length ||
+    scored.some(
+      (x) => x.score === scored[0].score && x.c.cik_str !== scored[0].c.cik_str,
+    )
+  )
+    return [];
+  const c = scored[0].c;
+  const base = "https://data.sec.gov/submissions/";
+  const data = JSON.parse(
+    await get(base + "CIK" + String(c.cik_str).padStart(10, "0") + ".json"),
+  );
+  const year = q.match(/(?:FY\s*)?((?:19|20)\d{2})\b/i)?.[1];
+  const form = /10[- ]?q\b/i.test(q) ? "10-Q" : "10-K";
+  function docs(r: any) {
+    const hits: Hit[] = [];
+    for (let i = 0; i < r.form.length; i++) {
+      if (
+        r.form[i] !== form ||
+        !r.primaryDocument[i] ||
+        (year && !r.reportDate[i]?.startsWith(year))
+      )
+        continue;
+      hits.push(
+        result(
+          "https://www.sec.gov/Archives/edgar/data/" +
+            c.cik_str +
+            "/" +
+            r.accessionNumber[i].replaceAll("-", "") +
+            "/" +
+            r.primaryDocument[i],
+          c.title + " " + form + " · " + r.reportDate[i],
+          "SEC EDGAR period ending " + r.reportDate[i],
+          r.filingDate[i],
+          true,
+        ),
+      );
+      if (hits.length === 3) break;
+    }
+    return hits;
+  }
+  const recent = docs(data.filings.recent);
+  if (!year || recent.length) return recent;
+  const old = data.filings.files?.find(
+    (f: any) =>
+      f.filingFrom.slice(0, 4) <= String(+year + 1) &&
+      f.filingTo.slice(0, 4) >= year,
+  );
+  return old && /^CIK[\d-]+submissions-\d+\.json$/.test(old.name)
+    ? docs(JSON.parse(await get(base + old.name)))
+    : [];
+}
+export async function cases(q: string, get: Get) {
+  const cite = q.match(
+    /\b(\d{1,4})\s+(F\.\s?[234](?:d|th)|U\.S\.)\s+(\d{1,5})\b/i,
+  );
+  if (!cite) return [];
+  const base =
+    "https://static.case.law/" +
+    cite[2].replace(/[. ]/g, "").toLowerCase() +
+    "/" +
+    cite[1] +
+    "/";
+  const entries = JSON.parse(await get(base + "CasesMetadata.json"));
+  return entries
+    .filter(
+      (e: any) =>
+        String(e.first_page) === cite[3] && /^[\d-]+$/.test(e.file_name),
+    )
+    .map((e: any) =>
+      result(
+        base + "html/" + e.file_name + ".html",
+        e.name_abbreviation + " · " + cite[0],
+        e.court?.name || "",
+        e.decision_date,
+        true,
+      ),
+    );
+}
+export async function anthology(q: string, get: Get) {
+  const base = "https://aclanthology.org/venues/acl/";
+  const $ = load(await get(base));
+  const year = q.match(/\b(?:19|20)\d{2}\b/)?.[0];
+  const rows: Hit[] = [];
+  $("a[href^='/volumes/']").each((_, a) => {
+    const path = $(a).attr("href")!;
+    const m = path.match(/^\/volumes\/(\d{4})\.acl-(long|short|main)\/$/);
+    if (m && (!year || year === m[1]))
+      rows.push(
+        result(
+          new URL(path, base).href,
+          m[1] + " ACL " + $(a).text(),
+          "Main conference proceedings " + m[2],
+          undefined,
+          true,
+        ),
+      );
+  });
+  rows.sort((a, b) => b.title.slice(0, 4).localeCompare(a.title.slice(0, 4)));
+  return rows
+    .filter((r) => r.title.slice(0, 4) === rows[0].title.slice(0, 4))
+    .slice(0, 3);
+}
+export async function publisherIndex(q: string, index: string, get: Get) {
+  const base = address(index);
+  if (base.protocol !== "https:") return [];
+  const $ = load(await get(index));
+  $("nav,script,footer,style").remove();
+  const rows: Hit[] = [];
+  const year = q.match(/\b(?:19|20)\d{2}\b/)?.[0];
+  $("a[href]").each((_, el) => {
+    try {
+      const a = $(el),
+        u = address(new URL(a.attr("href")!, base).href);
+      const title = clean(a.text()),
+        text = clean(a.closest("li,tr,article").text()).slice(0, 300);
+      if (
+        u.protocol !== "https:" ||
+        !(u.origin === base.origin || u.hostname === "www.sec.gov") ||
+        !title ||
+        /\.pdf$/i.test(u.pathname)
+      )
+        return;
+      if (year && !(text + title + u.pathname).includes(year)) return;
+      if (
+        match(q, title + " " + text) === 0 &&
+        !/10[- ]?k|annual report|opinion/i.test(title)
+      )
+        return;
+      rows.push(result(u.href, title, text, undefined, true));
+    } catch {}
+  });
+  return rows
+    .sort(
+      (a, b) =>
+        match(q, b.title + " " + b.text) - match(q, a.title + " " + a.text),
+    )
+    .slice(0, 5);
+}
+export function plan(q: string): Provider[] {
+  const kind = domain(q),
+    jobs: Provider[] = [];
+  const add = (name: string, lookup: Provider["lookup"]) =>
+    jobs.push({ name, lookup });
+  if (kind === "financial") add("EDGAR", (get) => filings(q, get));
+  if (process.env.PUBLISHER_INDEXES) {
+    try {
+      const index = Object.entries(
+        JSON.parse(process.env.PUBLISHER_INDEXES),
+      ).find(
+        ([key]) =>
+          key.length > 1 && q.toLowerCase().includes(key.toLowerCase()),
+      )?.[1];
+      if (typeof index === "string")
+        add("Publisher index", (get) => publisherIndex(q, index, get));
+    } catch {}
+  }
+  if (kind === "legal") {
+    add("Harvard CAP", (get) => cases(q, get));
+    if (process.env.COURTLISTENER_TOKEN)
+      add("CourtListener", async (get) => {
+        const j = JSON.parse(
+          await get(
+            "https://www.courtlistener.com/api/rest/v4/search/?type=o&q=" +
+              encode(q),
+          ),
+        );
+        return j.results
+          .slice(0, 5)
+          .map((r: any) =>
+            result(
+              new URL(r.absolute_url, "https://www.courtlistener.com").href,
+              r.caseName,
+              r.court,
+              r.dateFiled,
+            ),
+          );
+      });
+  }
+  if (kind === "academic" && /\bacl\b|computational linguistics/i.test(q))
+    add("ACL Anthology", (get) => anthology(q, get));
+  if (kind === "technical")
+    add("MDN", async (get) => {
+      const j = JSON.parse(
+        await get("https://developer.mozilla.org/api/v1/search?q=" + encode(q)),
+      );
+      return j.documents
+        .slice(0, 4)
+        .filter((r: any) => match(q, r.title + " " + r.summary) > 0.15)
+        .map((r: any) =>
+          result(
+            new URL(r.mdn_url, "https://developer.mozilla.org").href,
+            r.title,
+            r.summary,
+            undefined,
+            true,
+          ),
+        );
+    });
+  if (process.env.BRAVE_SEARCH_KEY)
+    add("Brave", async (get) => {
+      const extra = {
+        financial: ' ("investor relations" OR site:sec.gov)',
+        legal:
+          " (site:uscourts.gov OR site:supremecourt.gov OR site:law.justia.com)",
+        technical: " (documentation OR engineering OR site:github.com)",
+        academic: " (proceedings OR site:aclanthology.org)",
+        general: "",
+      }[kind];
+      const j = JSON.parse(
+        await get(
+          "https://api.search.brave.com/res/v1/web/search?count=8&q=" +
+            encode(q + extra),
+        ),
+      );
+      return (j.web?.results || [])
+        .slice(0, 8)
+        .map((r: any) =>
+          result(
+            r.url,
+            r.title,
+            r.description,
+            undefined,
+            /(\.|^)(uscourts\.gov|supremecourt\.gov|sec\.gov|aclanthology\.org)$/.test(
+              new URL(r.url).hostname,
+            ),
+          ),
+        );
+    });
+  if (kind === "academic" || kind === "technical" || kind === "general")
+    add("Crossref", async (get) => {
+      const j = JSON.parse(
+        await get(
+          "https://api.crossref.org/works?rows=5&query.bibliographic=" +
+            encode(q),
+        ),
+      );
+      return j.message.items
+        .filter(
+          (r: any) => r.title?.[0] && r.URL && match(q, r.title[0]) >= 0.35,
+        )
+        .map((r: any) =>
+          result(
+            r.URL,
+            r.title[0],
+            r.publisher,
+            r.published?.["date-parts"]?.[0]
+              ?.map((s: number) => String(s).padStart(2, "0"))
+              .join("-"),
+          ),
+        );
+    });
+  add("Wikipedia", async (get) => {
+    const j = JSON.parse(
+      await get(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srsearch=" +
+          encode(q),
+      ),
+    );
+    if (j.error) throw Error("provider error");
+    return j.query.search.map((r: any) =>
+      result(
+        "https://en.wikipedia.org/wiki/" + encode(r.title.replaceAll(" ", "_")),
+        r.title,
+        load(r.snippet).text(),
+        r.timestamp,
+      ),
+    );
+  });
+  return jobs;
+}
+export function failure(e: any) {
+  const status = e?.message?.match(/^Upstream HTTP (\d+)/)?.[1];
+  return status
+    ? "HTTP " + status
+    : e?.name === "TimeoutError" || e?.name === "AbortError"
+      ? "timeout"
+      : e?.publicError
+        ? e.code
+        : e instanceof SyntaxError
+          ? "invalid response"
+          : "transport or provider error";
+}
+export async function discover(
+  q: string,
+  signal: AbortSignal,
+  trace: Trace = silent,
+  custom?: Get,
+  providers = plan(q),
+) {
+  const seen = new Map<string, Hit>();
+  const end = AbortSignal.any([signal, AbortSignal.timeout(9200)]);
+  let requests = 0;
+  const get: Get = async (url) => {
+    for (let attempt = 0; ; attempt++) {
+      end.throwIfAborted();
+      if (++requests > 9) throw Error("request budget");
+      try {
+        return custom
+          ? await custom(url)
+          : await read(
+              url,
+              {} as Input,
+              AbortSignal.any([end, AbortSignal.timeout(5000)]),
+              0,
+              "",
+              true,
+            );
+      } catch (e) {
+        const reason = failure(e);
+        trace("failed", url, reason, { attempt: attempt + 1 });
+        if (
+          attempt ||
+          ![
+            "HTTP 502",
+            "HTTP 503",
+            "HTTP 504",
+            "timeout",
+            "transport or provider error",
+          ].includes(reason)
+        )
+          throw e;
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    }
+  };
+  async function run(job: Provider) {
+    try {
+      const rows = await job.lookup(get);
+      trace("provider", "", job.name, { hits: rows.length });
+      for (const r of rows) {
+        if (!seen.has(r.url)) {
+          seen.set(r.url, { ...r, provider: job.name });
+          trace("found", r.url, job.name);
+        }
+      }
+    } catch (e) {
+      trace("unavailable", "", job.name, { reasonCode: failure(e) });
+    }
+  }
+  const specialized =
+    providers[0] &&
+    ["EDGAR", "Harvard CAP", "ACL Anthology", "MDN"].includes(
+      providers[0].name,
+    );
+  const first = providers.slice(0, specialized ? 1 : 2);
+  const initial = Promise.all(first.map(run));
+  if (providers.length > first.length) {
+    const fallback = new Promise<void>((resolve) =>
+      setTimeout(resolve, 2600).unref(),
+    );
+    await Promise.race([initial, fallback]);
+    if (![...seen.values()].some((r) => r.primary) && !end.aborted)
+      await Promise.all(
+        providers.slice(first.length, first.length + 3).map(run),
+      );
+  }
+  await initial;
+  return [...seen.values()];
+}
