@@ -148,6 +148,15 @@
     #warn {
       color: #ffca80;
     }
+    .ex {
+      display: inline-block;
+      padding: 4px 10px;
+      margin: 0 4px;
+      font-size: 12px;
+      border-radius: 999px;
+      background: #111923;
+      border: 1px solid #293546;
+    }
     @media (max-width: 950px) {
       main {
         grid-template-columns: 1fr;
@@ -210,21 +219,28 @@
     /><button>Find sources ↗</button>
   </form>
   <div id="status" role="status">
-    Try “solar eclipse” or “Flame benchmark guide”
+    Examples:
+    <button type="button" class="ex">solar eclipse</button>
+    <button type="button" class="ex">Python 3.12 release date</button>
+    <button type="button" class="ex">Costco FY2021 total assets</button>
+    <button type="button" class="ex">Brown v. Board of Education</button>
   </div>
   <main>
     <section>
-      <h2><strong>01</strong> Sources</h2>
-      <div id="sources">Ranked results will appear here.</div>
+      <h2><strong>1. Search</strong> Sources</h2>
+      <small>Find and rank relevant pages for your query.</small>
+      <div id="sources">Click an example or enter a query above.</div>
     </section>
     <section>
-      <h2><strong>02</strong> Page outline</h2>
+      <h2><strong>2. Choose a section</strong> Page outline</h2>
+      <small>Inspect a source to see its sections and token counts.</small>
       <p id="warn" role="status"></p>
       <div id="outline">Select a source to inspect.</div>
     </section>
     <section>
-      <h2><strong>03</strong> Evidence</h2>
-      <div id="evidence">Select a slice to read its contents.</div>
+      <h2><strong>3. Read the evidence</strong> Excerpt</h2>
+      <small>Open only the section you need, with source link and date.</small>
+      <div id="evidence">Select a section to read its contents.</div>
     </section>
   </main>
   <script>
@@ -233,10 +249,11 @@
       outline = get("outline"),
       evidence = get("evidence");
     let version = 0;
-    async function call(path, data, render) {
+    async function call(path, data, render, target) {
       const id = ++version,
         start = performance.now();
-      get("status").textContent = path + " …";
+      get("status").textContent = "Loading " + path + " …";
+      if (target) target.textContent = "Loading…";
       try {
         const r = await fetch(path, {
           method: "POST",
@@ -248,10 +265,20 @@
         if (result.error) throw Error(result.error.message);
         get("status").textContent =
           path + " · " + Math.round(performance.now() - start) + " ms";
+        if (target) target.replaceChildren();
         render(result);
       } catch (e) {
-        if (id === version) get("status").textContent = e.message;
+        if (id === version) {
+          get("status").textContent = "Error: " + e.message;
+          if (target) target.textContent = "Error: " + e.message;
+        }
       }
+    }
+    for (const btn of document.querySelectorAll(".ex")) {
+      btn.onclick = () => {
+        get("q").value = btn.textContent;
+        document.querySelector("form").requestSubmit();
+      };
     }
     function add(box, tag, text) {
       const el = document.createElement(tag);
