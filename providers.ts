@@ -387,6 +387,31 @@ export function plan(q: string): Provider[] {
           ),
         );
     });
+  if (process.env.you_com_api)
+    add("You.com", async () => {
+      const res = await fetch("https://ydc-index.io/v1/search", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": process.env.you_com_api!,
+        },
+        body: JSON.stringify({ query: q, count: 6 }),
+        signal: AbortSignal.timeout(5500),
+      });
+      if (!res.ok) throw Error("HTTP " + res.status);
+      const j = await res.json();
+      const rows = j.results?.web || j.hits || [];
+      return rows.map((r: any) =>
+        result(
+          r.url,
+          r.title || r.url,
+          (Array.isArray(r.snippets) ? r.snippets.join(" ") : r.description) ||
+            "",
+          r.page_age || undefined,
+          true,
+        ),
+      );
+    });
   if (process.env.TAVILY_API_KEY)
     add(
       "Tavily",

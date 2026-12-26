@@ -9,7 +9,7 @@ Search agents often download entire web pages, PDFs, or 10-K filings into the mo
 ## Solution
 AgentSearch AI is a local TypeScript HTTP engine (`POST /find`, `POST /inspect`, `POST /open`) that separates discovery, structure inspection, and selective slice retrieval:
 
-1. **FIND (`/find`)**: Routes queries across specialized and fallback providers (SEC EDGAR with `FilingSummary.xml` `R*.htm` balance-sheet fragments, Harvard CAP, ACL Anthology, MDN, Wikipedia, and optional Tavily/Brave), deduplicates results, and ranks up to 10 sources by term coverage, role vocabulary, freshness, and trust heuristics. Compound multi-hop queries are split into sub-clauses within the `/find` deadline.
+1. **FIND (`/find`)**: Routes queries across specialized and fallback providers (You.com Search API via `you_com_api` as primary web search, SEC EDGAR with `FilingSummary.xml` `R*.htm` balance-sheet fragments, Harvard CAP, ACL Anthology, MDN, Wikipedia, and optional Tavily/Brave fallback), deduplicates results, and ranks up to 10 sources by term coverage, role vocabulary, freshness, and trust heuristics. Compound multi-hop queries are split into sub-clauses within the `/find` deadline.
 2. **INSPECT (`/inspect`)**: Downloads and parses static HTML into heading-grouped sections and header-preserving table chunks, returning a bounded outline (up to 16 slices with token estimates and safety/access warnings).
 3. **OPEN (`/open`)**: Returns only the requested `slice_id` with its source URL citation and date, keeping downstream model context small.
 

@@ -400,3 +400,23 @@ test("large tables keep column meaning and isolate late evidence", () => {
   assert.match(row.content, /District 67 \| 567/);
   assert.doesNotMatch(row.content, /District 1 \|/);
 });
+test("You.com provider is omitted without key and fails cleanly on HTTP error", async () => {
+  const prev = process.env.you_com_api;
+  delete process.env.you_com_api;
+  assert.equal(
+    plan("solar eclipse").some((p) => p.name === "You.com"),
+    false,
+  );
+  process.env.you_com_api = "test-invalid-key";
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("unauthorized", { status: 401 });
+  try {
+    const you = plan("solar eclipse").find((p) => p.name === "You.com")!;
+    assert.ok(you);
+    await assert.rejects(you.lookup(async () => ""), /HTTP 401/);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prev === undefined) delete process.env.you_com_api;
+    else process.env.you_com_api = prev;
+  }
+});
