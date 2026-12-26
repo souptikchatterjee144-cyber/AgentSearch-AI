@@ -8,5 +8,6 @@ Discovery weighs query and role matches against date metadata and visible source
 
 We used Produck’s Flame benchmark guide and standalone runner to implement and check the three endpoints. During a live demo, we found that a language selector outranked article content. We narrowed extraction to the article body and added a regression test. The local runner passed with both an indexed document and a live search.
 
-Before publication, add the team's verified Produck plugin workflow history if applicable. Plugin pairing and workflow replays have not been verified.
-The first official practice run solved 1 of 8 tasks. We improved role ranking, separation of user reviews, evidence selection and access warnings. All 15 local tests passed. The updated engine has yet to be scored.
+Code Castle solved 1 of 8 tasks on the first practice run and 2 of 14 on the second. Both safety challenges passed on the second run. The larger task set also revealed gaps in financial filings, legal opinions and multi-source evidence.
+
+We subsequently added specialized discovery, ranked outline budgets and explicit handling of conflicting evidence. The latest changes have passed local checks. They have no official practice score yet.

@@ -1,4 +1,5 @@
 import http from "node:http";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { find, snapshot, guide } from "./search.ts";
 import { read } from "./net.ts";
@@ -62,6 +63,7 @@ async function pageFor(
   return entry.page;
 }
 async function run(path: string, b: Input, signal: AbortSignal) {
+  if (path === "/research" && b) b = { role: null, freshness: null, ...b };
   validate(path === "/research" ? "/find" : path, b);
   const trace = diagnostic(path);
   const url =
@@ -145,73 +147,103 @@ async function run(path: string, b: Input, signal: AbortSignal) {
     throw e;
   }
 }
-const port = Number(process.env.PORT || 8787);
+let port = Number(process.env.PORT || 8787);
 let active = 0;
-http
-  .createServer(async (req, res) => {
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Type", "application/json");
-    active++;
-    const controller = new AbortController();
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      if (
-        !["127.0.0.1:" + port, "localhost:" + port].includes(
-          req.headers.host || "",
-        ) ||
-        (req.headers.origin &&
-          req.headers.origin !== "http://" + req.headers.host) ||
-        active > 8
-      )
-        fail("blocked", "Request denied or busy");
-      if (req.method === "GET" && req.url === "/") {
-        res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.end(readFileSync("index.html"));
-        return;
-      }
-      if (
-        req.method !== "POST" ||
-        !["/find", "/inspect", "/open", "/research"].includes(req.url!) ||
-        !/^application\/json\b/i.test(req.headers["content-type"] || "")
-      )
-        fail("unsupported", "Use JSON POST");
-      const chunks: Buffer[] = [];
-      let n = 0;
-      for await (const c of req) {
-        if ((n += c.length) > 65536) fail("unsupported", "Request too large");
-        chunks.push(c);
-      }
-      let b;
+const server = http
+  .createServer(
+    {
+      headersTimeout: 5000,
+      requestTimeout: 10000,
+      connectionsCheckingInterval: 1000,
+    },
+    async (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", "application/json");
+      active++;
+      const controller = new AbortController();
+      let timer: NodeJS.Timeout | undefined;
       try {
-        b = JSON.parse(Buffer.concat(chunks).toString());
-      } catch {
-        fail("unsupported", "Malformed JSON");
+        if (
+          !["127.0.0.1:" + port, "localhost:" + port].includes(
+            req.headers.host || "",
+          ) ||
+          (req.headers.origin &&
+            req.headers.origin !== "http://" + req.headers.host) ||
+          active > 8
+        )
+          fail("blocked", "Request denied or busy");
+        if (req.method === "GET" && req.url === "/") {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          const nonce = randomBytes(18).toString("base64");
+          res.setHeader(
+            "Content-Security-Policy",
+            "default-src 'none'; connect-src 'self'; style-src 'nonce-" +
+              nonce +
+              "'; script-src 'nonce-" +
+              nonce +
+              "'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+          );
+          res.end(
+            readFileSync("index.html", "utf8").replace(
+              /<(style|script)>/g,
+              '<$1 nonce="' + nonce + '">',
+            ),
+          );
+          return;
+        }
+        if (
+          req.method !== "POST" ||
+          !["/find", "/inspect", "/open", "/research"].includes(req.url!) ||
+          !/^application\/json(?:\s*;|$)/i.test(
+            req.headers["content-type"] || "",
+          )
+        )
+          fail("unsupported", "Use JSON POST");
+        const chunks: Buffer[] = [];
+        if (Number(req.headers["content-length"]) > 65536)
+          fail("unsupported", "Request too large");
+        let n = 0;
+        for await (const c of req) {
+          if ((n += c.length) > 65536) fail("unsupported", "Request too large");
+          chunks.push(c);
+        }
+        let b;
+        try {
+          b = JSON.parse(Buffer.concat(chunks).toString());
+        } catch {
+          fail("unsupported", "Malformed JSON");
+        }
+        const result = await Promise.race([
+          run(req.url!, b, controller.signal),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              reject(null);
+            }, 17000);
+          }),
+        ]);
+        const json = JSON.stringify(result);
+        if (Buffer.byteLength(json) > (req.url === "/open" ? 262144 : 65536))
+          fail("unsupported", "Response too large");
+        res.end(json);
+      } catch (e: any) {
+        res.end(
+          JSON.stringify({
+            error: e?.publicError
+              ? { code: e.code, message: e.message }
+              : { code: "internal", message: "Retrieval failed or timed out" },
+          }),
+        );
+      } finally {
+        clearTimeout(timer);
+        active--;
       }
-      const result = await Promise.race([
-        run(req.url!, b, controller.signal),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            reject(null);
-          }, 17000);
-        }),
-      ]);
-      const json = JSON.stringify(result);
-      if (Buffer.byteLength(json) > (req.url === "/open" ? 262144 : 65536))
-        fail("unsupported", "Response too large");
-      res.end(json);
-    } catch (e: any) {
-      res.end(
-        JSON.stringify({
-          error: e?.publicError
-            ? { code: e.code, message: e.message }
-            : { code: "internal", message: "Retrieval failed or timed out" },
-        }),
-      );
-    } finally {
-      clearTimeout(timer);
-      active--;
-    }
-  })
-  .listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port));
+    },
+  )
+  .listen(port, "127.0.0.1", () => {
+    const address = server.address();
+    if (address && typeof address !== "string") port = address.port;
+    console.log("http://127.0.0.1:" + port);
+  });

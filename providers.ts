@@ -1,5 +1,5 @@
 import { load } from "cheerio";
-import { address, type Input } from "./contract.ts";
+import { address, fail, type Input } from "./contract.ts";
 import { read } from "./net.ts";
 import { clean, dateOf, words, match } from "./extract.ts";
 import { silent, type Trace } from "./trace.ts";
@@ -155,10 +155,9 @@ export async function filings(q: string, get: Get) {
     ? docs(JSON.parse(await get(base + old.name)))
     : [];
 }
+const citation = /\b(\d{1,4})\s+(F\.\s?[234](?:d|th)|U\.S\.)\s+(\d{1,5})\b/i;
 export async function cases(q: string, get: Get) {
-  const cite = q.match(
-    /\b(\d{1,4})\s+(F\.\s?[234](?:d|th)|U\.S\.)\s+(\d{1,5})\b/i,
-  );
+  const cite = q.match(citation);
   if (!cite) return [];
   const base =
     "https://static.case.law/" +
@@ -261,7 +260,7 @@ export function plan(q: string): Provider[] {
     } catch {}
   }
   if (kind === "legal") {
-    add("Harvard CAP", (get) => cases(q, get));
+    if (citation.test(q)) add("Harvard CAP", (get) => cases(q, get));
     if (process.env.COURTLISTENER_TOKEN)
       add("CourtListener", async (get) => {
         const j = JSON.parse(
@@ -396,6 +395,7 @@ export async function discover(
   const seen = new Map<string, Hit>();
   const end = AbortSignal.any([signal, AbortSignal.timeout(9200)]);
   let requests = 0;
+  let completed = 0;
   const get: Get = async (url) => {
     for (let attempt = 0; ; attempt++) {
       end.throwIfAborted();
@@ -432,6 +432,7 @@ export async function discover(
   async function run(job: Provider) {
     try {
       const rows = await job.lookup(get);
+      completed++;
       trace("provider", "", job.name, { hits: rows.length });
       for (const r of rows) {
         if (!seen.has(r.url)) {
@@ -461,5 +462,7 @@ export async function discover(
       );
   }
   await initial;
+  if (!completed && providers.length)
+    fail("internal", "No discovery provider was available. Retry later.");
   return [...seen.values()];
 }

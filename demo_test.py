@@ -10,10 +10,13 @@ try:
         page.set_default_timeout(6000)
         page.goto("http://127.0.0.1:8896")
         page.fill("#q", "Flame benchmark guide")
+        page.fill("#age", "30")
+        page.fill("#role", "developer")
         page.click("form button")
         page.locator("#sources button").first.click()
         page.locator("#outline button").first.click()
         assert page.locator("#evidence pre").inner_text()
+        assert "Slice " in page.inner_text("#evidence")
         for width in [390, 1280]:
             page.set_viewport_size({"width": width, "height": 840})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

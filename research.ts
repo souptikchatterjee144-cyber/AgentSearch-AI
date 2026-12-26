@@ -104,6 +104,7 @@ export async function research(
         : await lookup(q).catch(() => []);
     const seen = new Set<string>();
     bridge = "";
+    const entities = new Set<string>();
     for (const { url } of links) {
       if (
         signal.aborted ||
@@ -122,7 +123,7 @@ export async function research(
         if (
           phase === "future" ||
           phase === "past" ||
-          s.title === "Unverified user reviews" ||
+          s.title.startsWith("Unverified ") ||
           suspicious.test(s.content)
         )
           continue;
@@ -172,18 +173,23 @@ export async function research(
           slice: s.slice_id,
           tokens: cost,
         });
-        if (!bridge)
-          bridge =
-            quote.match(
-              /\b(?:named after|founded by|created by|invented by|author is)\s+([A-Z][\p{L}-]+(?: [A-Z][\p{L}-]+){1,3})\b/u,
-            )?.[1] || "";
+        const entity =
+          quote.match(
+            /\b(?:named after|founded by|created by|invented by|author is)\s+([A-Z][\p{L}-]+(?: [A-Z][\p{L}-]+){1,3})\b/u,
+          )?.[1] || "";
+        if (entity) entities.add(entity);
         break;
       }
       if (refs.length === 2 && refs[0].value && refs[0].value === refs[1].value)
         break;
     }
     const result = resolve(refs);
-    if (result.status === "conflict") bridge = "";
+    if (entities.size === 1 && result.status !== "conflict")
+      bridge = [...entities][0];
+    if (entities.size > 1) {
+      result.status = "conflict";
+      result.value = null;
+    }
     out.push({ question: q, ...result, evidence: refs });
   }
   return {

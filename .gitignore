@@ -9,4 +9,4 @@ run-benchmark.sh
 recordings/
 *.local.png
 
-AgentSearch-AI.zip
+*.zip

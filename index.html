@@ -78,6 +78,15 @@
     input + input {
       flex: 1;
     }
+    #age {
+      flex: 0 1 160px;
+    }
+    input:focus-visible,
+    button:focus-visible,
+    a:focus-visible {
+      outline: 2px solid #71e6bf;
+      outline-offset: 3px;
+    }
     button {
       cursor: pointer;
       text-align: left;
@@ -139,7 +148,7 @@
     #warn {
       color: #ffca80;
     }
-    @media (max-width: 820px) {
+    @media (max-width: 950px) {
       main {
         grid-template-columns: 1fr;
       }
@@ -151,6 +160,12 @@
       }
       input:first-child {
         flex-basis: 100%;
+      }
+      #age {
+        flex: 1 1 115px;
+      }
+      #role {
+        flex: 1 1 110px;
       }
     }
   </style>
@@ -176,11 +191,22 @@
       id="q"
       aria-label="Search query"
       required
-      placeholder="Search Wikipedia or paste a public URL"
+      maxlength="3000"
+      placeholder="Search across sources or paste a public URL"
     /><input
       id="role"
       aria-label="Role"
+      maxlength="3000"
       placeholder="Role (optional)"
+    /><input
+      id="age"
+      type="number"
+      min="1"
+      max="365000"
+      step="1"
+      placeholder="Max age (days)"
+      aria-label="Preferred maximum age in days"
+      title="Prefer sources updated within this many days"
     /><button>Find sources ↗</button>
   </form>
   <div id="status" role="status">
@@ -193,7 +219,7 @@
     </section>
     <section>
       <h2><strong>02</strong> Page outline</h2>
-      <p id="warn"></p>
+      <p id="warn" role="status"></p>
       <div id="outline">Select a source to inspect.</div>
     </section>
     <section>
@@ -251,7 +277,13 @@
       get("warn").textContent = "";
       call(
         "/find",
-        { query, role: get("role").value || null, freshness: null },
+        {
+          query,
+          role: get("role").value.trim() || null,
+          freshness: get("age").value
+            ? { max_age_days: get("age").valueAsNumber }
+            : null,
+        },
         ({ results }) => {
           if (!results.length) sources.textContent = "No matches.";
           for (const { title, url, date, trust, why } of results)
@@ -261,7 +293,7 @@
               new URL(url).hostname +
                 " · " +
                 (date || "Undated") +
-                " · Trust " +
+                " · Trust heuristic " +
                 trust +
                 " / 1 · " +
                 why,
@@ -270,6 +302,9 @@
                 evidence.replaceChildren();
                 get("warn").textContent = "";
                 call("/inspect", { url, query }, (page) => {
+                  if (!page.outline.length)
+                    outline.textContent =
+                      "No readable sections. Check the source or try a different result.";
                   get("warn").textContent = page.warnings
                     .map((w) => w.detail)
                     .join(" ");
@@ -285,12 +320,20 @@
                       () => {
                         evidence.replaceChildren();
                         call("/open", { url, slice_id: s.slice_id }, (r) => {
+                          get("warn").textContent = [
+                            ...new Set(
+                              [...page.warnings, ...r.warnings].map(
+                                (w) => w.detail,
+                              ),
+                            ),
+                          ].join(" ");
                           add(
                             evidence,
                             "span",
                             Math.round(
                               100 * (1 - s.tokens / Math.max(1, total)),
-                            ) + "% fewer estimated tokens vs. outline",
+                            ) +
+                              "% fewer estimated tokens than all listed sections combined",
                           );
                           add(
                             evidence,
@@ -298,6 +341,7 @@
                             "UNTRUSTED EXCERPT · " + (r.date || "Undated"),
                           );
                           add(evidence, "pre", r.content);
+                          add(evidence, "small", "Slice " + r.slice_id);
                           const a = add(evidence, "a", url);
                           a.href = url;
                           a.target = "_blank";

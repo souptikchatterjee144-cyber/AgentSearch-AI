@@ -1,8 +1,7 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import ip from "ipaddr.js";
-import { address, fail, type Input } from "./contract.ts";
+import { address, fail, isPublicV4, type Input } from "./contract.ts";
 let secNext = 0;
 
 export function cookieFor(u: URL, account?: Input["account"]) {
@@ -48,10 +47,7 @@ export async function read(
   )
     fail("blocked", "Destination blocked");
   const records = await lookup(u.hostname, { family: 4, all: true });
-  if (
-    !records.length ||
-    records.some((r) => ip.parse(r.address).range() !== "unicast")
-  )
+  if (!records.length || records.some((r) => !isPublicV4(r.address)))
     fail("blocked", "Nonpublic address");
   const cookie = cookieFor(u, b.account);
   const headers: Record<string, string> = {

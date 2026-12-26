@@ -144,12 +144,13 @@ export function rank(rows: Hit[], b: Input, trace: Trace = silent) {
         0,
         (Number(u.protocol === "https:") * 30 +
           Number(official) * 30 +
-          Number(!!r.date) * 15 -
+          Number(age !== null && age >= 0) * 15 -
           Number(noisy) * 20 -
           Number(risk) * 30) /
           100,
       );
       const score =
+        (age !== null && age < 0 ? -0.35 : 0) +
         (r.primary ? 1.3 : 0) +
         (role && r.preview ? Math.min(1, match(context, r.preview) * 3) : 0) +
         (phase === "started"
@@ -184,7 +185,9 @@ export function rank(rows: Hit[], b: Input, trace: Trace = silent) {
         age === null
           ? "undated"
           : stale
-            ? "older than preference"
+            ? b.freshness
+              ? "older than preference"
+              : "over two years old"
             : age < 0
               ? "future date"
               : "dated",
@@ -247,7 +250,10 @@ export async function enrich(
       try {
         const page = await preview(url, deadline);
         const chosen = order(
-          page.slices.filter((s) => s.title !== "Unverified user reviews"),
+          page.slices.filter(
+            (s) =>
+              !s.title.startsWith("Unverified ") && !suspicious.test(s.content),
+          ),
           b.query + " " + audience(b.role || ""),
         ).slice(0, 3);
         row.preview = chosen.map(({ s }) => s.content.slice(0, 900)).join(" ");
@@ -301,7 +307,13 @@ export async function find(
             url: u.href,
             title: $("title").text().slice(0, 200) || u.hostname,
             text: "",
-            date: null,
+            date:
+              dateOf(
+                $('meta[property="article:modified_time"]').attr("content"),
+              ) ||
+              dateOf(
+                $('meta[property="article:published_time"]').attr("content"),
+              ),
           },
         ],
         b,
@@ -332,11 +344,15 @@ export async function find(
       parts.length > 1 &&
       !parts.some((p) => /\b(its|their|that person|that company)\b/i.test(p))
     ) {
-      const groups = await Promise.all(
+      const replies = await Promise.allSettled(
         parts.map(async (q) =>
           rank(await discover(q, signal, trace), { ...b, query: q }, trace),
         ),
       );
+      const groups = replies.flatMap((reply) =>
+        reply.status === "fulfilled" ? [reply.value] : [],
+      );
+      if (!groups.length) throw (replies[0] as PromiseRejectedResult).reason;
       const merged = new Map<string, ReturnType<typeof rank>[number]>();
       for (let i = 0; i < 6; i++)
         for (const group of groups) {

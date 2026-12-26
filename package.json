@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.ts",
-    "test": "node --test tests.ts challenges.test.ts retrieval.test.ts"
+    "test": "node --test tests.ts challenges.test.ts retrieval.test.ts audit.test.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

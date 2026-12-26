@@ -82,7 +82,7 @@ export function documentPage(raw: string, body: string): Page {
         if (!line || line.length > 2000) return;
         if (
           i < 6 &&
-          ($(tr).find("th").length ||
+          ($(tr).children("th").length === cells.length ||
             (/\b(?:in (?:thousands|millions|billions)|years? ended|as of|20\d\d|19\d\d)\b/i.test(
               line,
             ) &&
